@@ -49,7 +49,7 @@ import { phaseGate } from "../../support/lifecycleHarness.js";
 import { waitFor } from "../../support/testWait.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
-const nativeFixture = () => {
+const nativeFixture = (deviceType = "local") => {
   const created: string[] = [];
   const loaded: string[] = [];
   const unloaded: string[] = [];
@@ -142,7 +142,7 @@ const nativeFixture = () => {
   const device: Device = {
     id: "local",
     name: "Local fixture",
-    type: "local",
+    type: deviceType,
     async enumerateProcesses() {
       await controls.discover();
       return [{ pid: 512, name: "fixture" }];
@@ -197,8 +197,8 @@ const nativeFixture = () => {
   };
 };
 
-const connectedFixture = async () => {
-  const native = nativeFixture();
+const connectedFixture = async (deviceType = "local") => {
+  const native = nativeFixture(deviceType);
   const manager = new FridaInstrumentationManager({
     deviceManager: native.deviceManager,
   });
@@ -1627,3 +1627,13 @@ it("spawns the target with piped stdio so its output cannot reach the MCP stdout
   expect(fixture.spawnOptions).toHaveLength(1);
   expect(fixture.spawnOptions[0]?.stdio).toBe("pipe");
 });
+
+it.each(["usb", "remote"])(
+  "spawns on a %s device without redirected stdio, which frida-server refuses for Android apps",
+  async (deviceType) => {
+    const fixture = await connectedFixture(deviceType);
+    await fixture.start();
+    expect(fixture.spawnOptions).toHaveLength(1);
+    expect(fixture.spawnOptions[0]).not.toHaveProperty("stdio");
+  },
+);

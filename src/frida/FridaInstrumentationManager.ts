@@ -353,11 +353,14 @@ export class FridaInstrumentationManager implements FridaInstrumentationPort {
           // Frida can attach to processes absent from its enumeration snapshot.
         }
       } else {
-        // Never inherit stdio: a target that prints would write into this
-        // server's stdout and corrupt the MCP stream. Pipe it and drop it.
-        drainSpawnedOutput(device);
+        // A local target must never inherit stdio: one that prints would write
+        // into this server's stdout and corrupt the MCP stream, so pipe it and
+        // drop it. Remote and USB devices (Android frida-server) refuse
+        // redirected stdio, and their output never reaches this process.
+        const local = device.type === "local";
+        if (local) drainSpawnedOutput(device);
         pid = await device.spawn(input.program, {
-          stdio: "pipe",
+          ...(local ? { stdio: "pipe" as const } : {}),
           ...(input.argv === undefined
             ? {}
             : { argv: [input.program, ...input.argv] }),
