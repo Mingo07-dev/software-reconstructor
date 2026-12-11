@@ -79,5 +79,16 @@ declare module "frida" {
     removeRemoteDevice(address: string): Promise<void>;
   }
 
+  export interface CompilerBuildOptions {
+    projectRoot?: string;
+    typeCheck?: "full" | "none";
+    sourceMaps?: "included" | "omitted";
+  }
+
+  /** Bundles an agent and its npm imports (frida-java-bridge) into one script. */
+  export class Compiler {
+    build(entrypoint: string, options?: CompilerBuildOptions): Promise<string>;
+  }
+
   export function getDeviceManager(): DeviceManager;
 }

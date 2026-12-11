@@ -21,6 +21,10 @@ import {
   AnalysisTimeoutError,
 } from "../domain/analysisErrorCore.js";
 import { FridaInstrumentationManager } from "./FridaInstrumentationManager.js";
+import {
+  FRIDA_JAVA_BRIDGE_ROOT_ENV,
+  javaBridgeCompiler,
+} from "./fridaJavaBridge.js";
 import { fridaCaptureLimitations } from "../domain/fridaCaptureLimits.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
@@ -86,6 +90,7 @@ class FakeScript implements Script {
 class FakeSession implements Session {
   readonly detached = signal<() => void>();
   readonly scripts: FakeScript[] = [];
+  readonly sources: string[] = [];
   nextPayload: unknown = { event: "loaded" };
   nextDescription = "script loaded";
   nextStack = "";
@@ -102,7 +107,8 @@ class FakeSession implements Session {
     return this.detachedState;
   }
 
-  async createScript(): Promise<Script> {
+  async createScript(source: string): Promise<Script> {
+    this.sources.push(source);
     const script = new FakeScript(
       this.nextPayload,
       async () => {
@@ -222,6 +228,63 @@ const startLocalAttachedSession = async (
 
 // eslint-disable-next-line max-lines-per-function -- related manager lifecycle cases share the same focused fake provider.
 describe("FridaInstrumentationManager", () => {
+  it("bundles only scripts that use Java with the Java bridge", async () => {
+    const bindings = new FakeDeviceManager();
+    const compiled: string[] = [];
+    const manager = new FridaInstrumentationManager({
+      deviceManager: bindings,
+      javaBridgeCompiler: async (source) => {
+        compiled.push(source);
+        return `bundled:${source}`;
+      },
+    });
+    const started = await manager.startSession({
+      mode: "attach",
+      deviceId: "local",
+      pid: 512,
+    });
+    if (!started.ok) throw started.error;
+    const java = "Java.perform(() => send(1));";
+    const native = "send(Process.id);";
+    for (const source of [java, native]) {
+      const loaded = await manager.loadScript(started.value.sessionId, {
+        sourceKind: "inline",
+        source,
+      });
+      expect(loaded.ok).toBe(true);
+    }
+    expect(compiled).toEqual([java]);
+    expect(bindings.device.session.sources).toEqual([
+      `bundled:${java}`,
+      native,
+    ]);
+    await manager.closeAll();
+  });
+
+  it("explains a missing Java bridge before creating the script", async () => {
+    const bindings = new FakeDeviceManager();
+    const manager = new FridaInstrumentationManager({
+      deviceManager: bindings,
+      javaBridgeCompiler: javaBridgeCompiler(undefined),
+    });
+    const started = await manager.startSession({
+      mode: "attach",
+      deviceId: "local",
+      pid: 512,
+    });
+    if (!started.ok) throw started.error;
+    const loaded = await manager.loadScript(started.value.sessionId, {
+      sourceKind: "inline",
+      source: "Java.perform(() => {});",
+    });
+    expect(loaded.ok).toBe(false);
+    if (loaded.ok) return;
+    expect(loaded.error).toBeInstanceOf(AnalysisCapabilityUnavailableError);
+    expect(loaded.error.message).toContain(FRIDA_JAVA_BRIDGE_ROOT_ENV);
+    expect(bindings.device.session.sources).toEqual([]);
+    await manager.closeAll();
+  });
+
   it("reports a fixed device-lookup deadline when Frida's lookup times out", async () => {
     const bindings = new FakeDeviceManager();
     bindings.getDeviceById = async () => {
@@ -1882,8 +1945,8 @@ it("preserves a native rejection observed before cancellation during script clea
   const providerLifecycleBoundary = phaseGate();
   onTestFinished(() => providerLifecycleBoundary.release());
   const create = session.createScript.bind(session);
-  session.createScript = async () => {
-    const script = await create();
+  session.createScript = async (source) => {
+    const script = await create(source);
     script.unload = async () => {
       await providerLifecycleBoundary.hold();
       const owned = session.scripts[0];

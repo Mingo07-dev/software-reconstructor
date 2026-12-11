@@ -59,6 +59,12 @@ import {
 import { analysisInputErrorFromIssues } from "../domain/inputIssueProjection.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
+import {
+  FRIDA_JAVA_BRIDGE_ROOT_ENV,
+  javaBridgeCompiler,
+  usesJavaBridge,
+  type FridaScriptCompiler,
+} from "./fridaJavaBridge.js";
 
 const DEVICE_LOOKUP_TIMEOUT_MS = 1_000;
 
@@ -132,6 +138,8 @@ interface ManagedSession extends ManagedRemoteConnection {
 export interface FridaInstrumentationManagerOptions {
   readonly deviceManager?: DeviceManager;
   readonly deviceManagerLoader?: () => Promise<DeviceManager>;
+  /** Bundles scripts that use `Java` (default: frida-java-bridge from the environment). */
+  readonly javaBridgeCompiler?: FridaScriptCompiler;
 }
 
 /** Owns Frida sessions and their scripts without owning target process lifetime. */
@@ -155,6 +163,7 @@ export class FridaInstrumentationManager implements FridaInstrumentationPort {
   >();
   readonly #remoteQueues = new Map<string, Promise<void>>();
   readonly #deviceManagerLoader: () => Promise<DeviceManager>;
+  readonly #javaBridgeCompiler: FridaScriptCompiler;
   #deviceManager: DeviceManager | undefined;
   #deviceManagerLoading: Promise<DeviceManager> | undefined;
   #availabilityFailure: OptionalProviderLoadFailure | undefined;
@@ -167,6 +176,9 @@ export class FridaInstrumentationManager implements FridaInstrumentationPort {
     this.#deviceManagerLoader =
       options.deviceManagerLoader ??
       (async () => (await import("frida")).getDeviceManager());
+    this.#javaBridgeCompiler =
+      options.javaBridgeCompiler ??
+      javaBridgeCompiler(process.env[FRIDA_JAVA_BRIDGE_ROOT_ENV]);
   }
 
   availabilityFailure(): OptionalProviderLoadFailure | undefined {
@@ -505,6 +517,9 @@ export class FridaInstrumentationManager implements FridaInstrumentationPort {
       );
     }
 
+    const bundled = await this.#bundleJavaBridge(scriptSource, managed);
+    if (!bundled.ok) return bundled;
+    scriptSource = bundled.value;
     if (signal?.aborted)
       return err(cancelledOperation("load_frida_script", signal));
     const scriptId = randomUUID();
@@ -595,6 +610,23 @@ export class FridaInstrumentationManager implements FridaInstrumentationPort {
       return err(failure);
     }
     return ok(observation);
+  }
+
+  /** Frida 17 scripts that use `Java` load only with frida-java-bridge bundled in. */
+  async #bundleJavaBridge(
+    source: string,
+    managed: ManagedSession,
+  ): Promise<Result<string, AnalysisError>> {
+    if (!usesJavaBridge(source)) return ok(source);
+    try {
+      return ok(await this.#javaBridgeCompiler(source));
+    } catch (cause: unknown) {
+      return err(
+        cause instanceof AnalysisError
+          ? cause
+          : providerError("load_frida_script", cause, managed.remote),
+      );
+    }
   }
 
   resumeSession(
