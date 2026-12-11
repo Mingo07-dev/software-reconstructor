@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import type { ReverseEngineeringServiceRuntimeOptions } from "../application/reverse/ReverseEngineeringService.js";
 import type {
@@ -10,6 +11,8 @@ import { ReverseEngineeringService } from "../application/reverse/ReverseEnginee
 import {
   objdumpCommand,
   objdumpCommandLimitations,
+  objdumpFlavourFromVersion,
+  type ObjdumpFlavour,
 } from "../objdump/ObjdumpCommand.js";
 import {
   OBJDUMP_COMMAND_REPAIR,
@@ -26,23 +29,51 @@ import {
 } from "../rizin/RizinProviderIdentity.js";
 import { resolveWindowsProviderExecutable } from "./resolveWindowsProviderExecutable.js";
 
+const flavourByExecutable = new Map<string, ObjdumpFlavour>();
+
+/** Detect GNU or LLVM objdump once per executable; any failure keeps the GNU form. */
+const detectObjdumpFlavour = (
+  executable: string,
+  environment: Readonly<NodeJS.ProcessEnv>,
+): ObjdumpFlavour => {
+  const known = flavourByExecutable.get(executable);
+  if (known !== undefined) return known;
+  let flavour: ObjdumpFlavour = "gnu";
+  try {
+    flavour = objdumpFlavourFromVersion(
+      execFileSync(executable, ["--version"], {
+        encoding: "utf8",
+        timeout: 5000,
+        stdio: ["ignore", "pipe", "ignore"],
+        env: { ...environment, DEBUGINFOD_URLS: "" },
+      }),
+    );
+  } catch {
+    // Missing or failing executable: the later run reports it; keep GNU argv.
+  }
+  flavourByExecutable.set(executable, flavour);
+  return flavour;
+};
+
 export const createReverseEngineeringCommandPort = (
   environment: Readonly<NodeJS.ProcessEnv>,
   platform: NodeJS.Platform = HOST_PLATFORM.platform,
 ): ReverseEngineeringCommandPort => ({
-  objdump: (input) =>
-    selectCommand(
-      environment.REA_OBJDUMP_COMMAND ?? "objdump",
-      environment,
-      platform,
-      {
-        arguments: objdumpCommand(input),
-        limitations: objdumpCommandLimitations(input),
-        identity: OBJDUMP_PROVIDER_IDENTITY,
-        repair: OBJDUMP_COMMAND_REPAIR,
-        environmentOverrides: { DEBUGINFOD_URLS: "" },
-      },
-    ),
+  objdump: (input) => {
+    const command = environment.REA_OBJDUMP_COMMAND ?? "objdump";
+    return selectCommand(command, environment, platform, {
+      arguments: objdumpCommand(
+        input,
+        input.operation === "disassemble" && input.symbol !== undefined
+          ? detectObjdumpFlavour(command, environment)
+          : "gnu",
+      ),
+      limitations: objdumpCommandLimitations(input),
+      identity: OBJDUMP_PROVIDER_IDENTITY,
+      repair: OBJDUMP_COMMAND_REPAIR,
+      environmentOverrides: { DEBUGINFOD_URLS: "" },
+    });
+  },
   rizin: (input) =>
     selectCommand(
       environment.REA_RIZIN_COMMAND ?? "rizin",

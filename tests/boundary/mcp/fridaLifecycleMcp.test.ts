@@ -11,6 +11,7 @@ import type {
   FridaMessage,
   Script,
   Session,
+  SpawnOptions,
 } from "frida";
 import { expect, it, onTestFinished, vi } from "vitest";
 
@@ -137,6 +138,7 @@ const nativeFixture = () => {
       return script;
     },
   };
+  const spawnOptions: (SpawnOptions | undefined)[] = [];
   const device: Device = {
     id: "local",
     name: "Local fixture",
@@ -148,7 +150,8 @@ const nativeFixture = () => {
     async getProcessByPid() {
       return { pid: 512, name: "fixture" };
     },
-    async spawn() {
+    async spawn(_program, options) {
+      spawnOptions.push(options);
       return 512;
     },
     async resume() {
@@ -188,6 +191,7 @@ const nativeFixture = () => {
     unloaded,
     scripts,
     scriptsAtResume,
+    spawnOptions,
     deviceManager,
     markDetached,
   };
@@ -1616,3 +1620,10 @@ it.each(["load_frida_script", "instrument_with_frida"] as const)(
     expect(fixture.loaded).toEqual([]);
   },
 );
+
+it("spawns the target with piped stdio so its output cannot reach the MCP stdout", async () => {
+  const fixture = await connectedFixture();
+  await fixture.start();
+  expect(fixture.spawnOptions).toHaveLength(1);
+  expect(fixture.spawnOptions[0]?.stdio).toBe("pipe");
+});

@@ -19,7 +19,10 @@ import {
 } from "../../src/domain/analysisErrorCore.js";
 import { ReverseEngineeringService as CoreReverseEngineeringService } from "../../src/application/reverse/ReverseEngineeringService.js";
 import { createReverseEngineeringCommandPort } from "../../src/composition/reverseEngineering.js";
-import { objdumpCommand } from "../../src/objdump/ObjdumpCommand.js";
+import {
+  objdumpCommand,
+  objdumpFlavourFromVersion,
+} from "../../src/objdump/ObjdumpCommand.js";
 import {
   OwnedCommandFailure,
   runOwnedCommand,
@@ -1199,3 +1202,17 @@ it.each(["objdump", "rizin"] as const)(
     }
   },
 );
+
+it("uses --disassemble-symbols for LLVM objdump and --disassemble for GNU", () => {
+  const input = {
+    path: "./sample.bin",
+    operation: "disassemble",
+    symbol: "_check",
+  } as const;
+  expect(objdumpCommand(input)[0]).toBe("--disassemble=_check");
+  expect(objdumpCommand(input, "llvm")[0]).toBe("--disassemble-symbols=_check");
+  expect(objdumpFlavourFromVersion("Apple LLVM version 21.0.0")).toBe("llvm");
+  expect(objdumpFlavourFromVersion("GNU objdump (GNU Binutils) 2.42")).toBe(
+    "gnu",
+  );
+});

@@ -60,6 +60,8 @@ declare module "frida" {
     readonly id: string;
     readonly name: string;
     readonly type: string;
+    /** Spawned-process output when spawned with `stdio: "pipe"`. */
+    readonly output?: Signal<(pid: number, fd: number, data: Buffer) => void>;
     enumerateProcesses(): Promise<Process[]>;
     getProcessByPid(pid: number): Promise<Process>;
     spawn(program: string, options?: SpawnOptions): Promise<number>;

@@ -62,6 +62,15 @@ import { sha256Hex } from "../kernel/sha256Hex.js";
 
 const DEVICE_LOOKUP_TIMEOUT_MS = 1_000;
 
+const drainedDevices = new WeakSet<Device>();
+
+/** Consume piped target output once per device so a chatty target never blocks. */
+const drainSpawnedOutput = (device: Device): void => {
+  if (drainedDevices.has(device)) return;
+  drainedDevices.add(device);
+  device.output?.connect(() => undefined);
+};
+
 /**
  * Frida Core 17.23.2 raises this from `getDeviceById` only after the supplied
  * timeout elapses without a match. A closed manager or backend failure uses a
@@ -344,12 +353,15 @@ export class FridaInstrumentationManager implements FridaInstrumentationPort {
           // Frida can attach to processes absent from its enumeration snapshot.
         }
       } else {
-        pid = await device.spawn(
-          input.program,
-          input.argv === undefined
-            ? undefined
-            : { argv: [input.program, ...input.argv] },
-        );
+        // Never inherit stdio: a target that prints would write into this
+        // server's stdout and corrupt the MCP stream. Pipe it and drop it.
+        drainSpawnedOutput(device);
+        pid = await device.spawn(input.program, {
+          stdio: "pipe",
+          ...(input.argv === undefined
+            ? {}
+            : { argv: [input.program, ...input.argv] }),
+        });
         spawnedPid = pid;
         target = input.program;
       }

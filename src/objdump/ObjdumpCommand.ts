@@ -1,8 +1,19 @@
 import type { ObjdumpSelection } from "../domain/reverseEngineering.js";
 import { absoluteCallerPath } from "../filesystem/callerPath.js";
 
-/** Build GNU objdump argv without invoking a shell or following DWARF links by default. */
-export const objdumpCommand = (input: ObjdumpSelection): readonly string[] => {
+/** `llvm` covers Apple objdump and llvm-objdump, which reject GNU's `--disassemble=SYM`. */
+export type ObjdumpFlavour = "gnu" | "llvm";
+
+/** Whether `--version` output names an LLVM-based objdump (Apple prints "Apple LLVM version"). */
+export const objdumpFlavourFromVersion = (
+  versionText: string,
+): ObjdumpFlavour => (/llvm/iu.test(versionText) ? "llvm" : "gnu");
+
+/** Build objdump argv without invoking a shell or following DWARF links by default. */
+export const objdumpCommand = (
+  input: ObjdumpSelection,
+  flavour: ObjdumpFlavour = "gnu",
+): readonly string[] => {
   if (input.operation === "architectures") return ["-i"];
   const argumentsByOperation = {
     file_headers: ["-f"],
@@ -12,7 +23,11 @@ export const objdumpCommand = (input: ObjdumpSelection): readonly string[] => {
     dwarf: ["-W", input.follow_debug_links ? "-WK" : "-WN"],
     disassemble:
       input.operation === "disassemble" && input.symbol !== undefined
-        ? [`--disassemble=${input.symbol}`]
+        ? [
+            flavour === "llvm"
+              ? `--disassemble-symbols=${input.symbol}`
+              : `--disassemble=${input.symbol}`,
+          ]
         : ["-d"],
     disassemble_all: ["-D"],
   } satisfies Record<typeof input.operation, readonly string[]>;

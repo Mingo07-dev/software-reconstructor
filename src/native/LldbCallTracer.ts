@@ -1532,6 +1532,9 @@ const runLldb = async (
       // xcrun-selected toolchains may supply interpreter or exec launchers.
       // Cleanup still requires native generation and run-token ownership.
       expectedCommand: null,
+      // debugserver and the target can leave LLDB's process group; sweep every
+      // process that carries this run's token so a timeout leaves none behind.
+      sweepTokenOwnedProcesses: true,
       signal: deadline.signal,
       hostEnvironment: options.environment,
     });
